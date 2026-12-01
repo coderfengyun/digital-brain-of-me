@@ -1,3 +1,7 @@
+# CNBC 采访截图 OCR
+
+> 机器识别稿；正文中的中文人名误识别不作为事实依据，关键引文已在 `source.md` 中人工校订。
+
 Policymakers also vowed to strengthen the role
 of “stabilization funds” like Central Huijin
 Investment, a state-owned investment firm that
