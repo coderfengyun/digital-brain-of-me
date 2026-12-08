@@ -9,15 +9,17 @@
 - 目标发言人：群主 `正心以中and修身以和`
 - 原文文件：`investment/卢麒元/微博VIP群发言.md`
 - 作者索引：`investment/卢麒元/卢麒元.md`
+- 断点与落盘脚本：`.agents/skills/investment/scripts/sync_weibo_vip_chat.py`
 
-## 强制使用 computer use
+## 浏览器控制方式
 
-本流程必须通过 computer use 操作微博网页版：使用 `node_repl` 调用 `@oai/sky`，控制用户已有登录态的 Chrome，读取页面可见状态并执行点击、滚动等交互。
+- **Antigravity 环境（默认，免 CDP）**：直接调用内置 `browser` subagent 打开 `https://api.weibo.com/chat#/chat`（复用内置浏览器持久化登录态，不连接本机 Chrome CDP，避免弹出远程调试授权框）。若页面提示未登录，暂停并请用户在内置浏览器中完成登录。
+- **Codex 环境**：使用 `node_repl` 调用 `@oai/sky`，控制用户已有登录态的 Chrome，读取页面可见状态并执行点击、滚动等交互。
 
 ## 获取流程
 
-1. 写入前先读原文文件顶部，以上一条已记录日期和内容作为续更断点。
-2. 按项目约束使用 Chrome 浏览器控制打开入口；优先使用用户已有登录态和已打开的微博聊天页。
+1. 先运行 `uv run .agents/skills/investment/scripts/sync_weibo_vip_chat.py breakpoint`（或读取原文文件顶部），获取上一条已记录日期与首/末句作为续更断点。
+2. 按上述浏览器控制方式打开入口并进入目标群聊。
 3. 进入目标群聊，确认消息发送者同时带有 `群主` 标记，避免误收群成员转述、引用或讨论。
 4. 从最新消息向前回溯，直到与上次记录形成一屏以上重叠，确认跨过断点。
 5. 只收录断点之后群主亲自发送的纯文字消息；保持原始顺序、措辞、标点和分段，不改写、不纠错。
@@ -33,7 +35,13 @@
 
 ## 写入与索引
 
-1. 在 `微博VIP群发言.md` 分隔线后、当前最新日期之前插入新日期章节，保持倒序排列：
+1. 优先使用落盘脚本合并新消息（自动按日期倒序插入、同日追加至末尾、跳过重复段落）：
+
+   ```bash
+   uv run .agents/skills/investment/scripts/sync_weibo_vip_chat.py apply --input /path/to/new_msgs.json
+   ```
+
+   输入 JSON 为 `[{"date": "YYYY-MM-DD", "text": "原文段落"}, ...]`（同一天按原始聊天顺序排列）；也可通过 `--dry-run` 先预览变更。手动写入时，同样须在 `微博VIP群发言.md` 分隔线后、当前最新日期之前插入新日期章节并保持倒序排列：
 
    ```markdown
    ## YYYY-MM-DD
