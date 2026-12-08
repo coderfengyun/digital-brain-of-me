@@ -35,20 +35,64 @@ JXA_SCRIPT = r'''
 ObjC.import("CoreGraphics");
 ObjC.import("Foundation");
 
-function realClick(x, y) {
+function assertWeChatFrontmost(p, ctx) {
+  if (!p.frontmost()) {
+    throw new Error("USER_FOCUS_CHANGED: WeChat lost focus during " + ctx + "; aborted safely without sending input");
+  }
+}
+
+function safeClick(p, x, y, ctx) {
+  assertWeChatFrontmost(p, ctx || "click");
   var pt = $.CGPointMake(x, y);
   $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, $.kCGMouseButtonLeft));
   delay(0.03);
+  assertWeChatFrontmost(p, ctx || "click-down");
   $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft));
   delay(0.03);
   $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft));
 }
 
-function scrollAt(x, y, dy) {
+function safeScroll(p, x, y, dy) {
+  assertWeChatFrontmost(p, "scroll");
   var pt = $.CGPointMake(x, y);
   $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, $.kCGMouseButtonLeft));
   delay(0.02);
   $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateScrollWheelEvent(null, $.kCGScrollEventUnitPixel, 1, dy));
+}
+
+function safeKeystroke(se, p, key, opts, ctx) {
+  assertWeChatFrontmost(p, ctx || "keystroke");
+  if (opts) se.keystroke(key, opts);
+  else se.keystroke(key);
+}
+
+function safeKeyCode(se, p, code, ctx) {
+  assertWeChatFrontmost(p, ctx || "keyCode");
+  se.keyCode(code);
+}
+
+function safePasteText(app, se, p, targetEl, text, ctx) {
+  assertWeChatFrontmost(p, ctx || "paste");
+  if (targetEl) {
+    var focused = false;
+    try { focused = !!targetEl.focused(); } catch (e) {}
+    if (!focused) {
+      throw new Error("TARGET_NOT_FOCUSED: aborted paste during " + (ctx || "paste"));
+    }
+  }
+  safeKeystroke(se, p, "a", { using: "command down" }, ctx + "-selectAll");
+  delay(0.08);
+  app.setTheClipboardTo(text);
+  delay(0.08);
+  assertWeChatFrontmost(p, ctx + "-beforePaste");
+  if (targetEl) {
+    var stillFocused = false;
+    try { stillFocused = !!targetEl.focused(); } catch (e) {}
+    if (!stillFocused) {
+      throw new Error("TARGET_LOST_FOCUS: aborted paste during " + (ctx || "paste"));
+    }
+  }
+  se.keystroke("v", { using: "command down" });
 }
 
 function findEl(el, pred, d) {
@@ -82,9 +126,9 @@ function closeExtraWindows(se, p) {
         if (t.indexOf("Chat history") !== -1) {
           try { wins[k].actions.byName("AXRaise").perform(); } catch (e) {}
           delay(0.15);
-          se.keystroke("w", { using: "command down" });
+          safeKeystroke(se, p, "w", { using: "command down" }, "close-chat-history");
         } else {
-          se.keyCode(53); // Escape
+          safeKeyCode(se, p, 53, "close-popup"); // Escape
         }
         delay(0.35);
         break;
@@ -105,21 +149,14 @@ function openChat(app, se, p, searchQuery, expectedChatName) {
   var sb = findEl(w, function (e) { return e.role() === "AXTextArea" && e.title() === "Search"; }, 0);
   if (!sb) return { ok: false, error: "Search box not found" };
   var sp = sb.position(), ss = sb.size();
-  realClick(sp[0] + ss[0] / 2, sp[1] + ss[1] / 2);
+  safeClick(p, sp[0] + ss[0] / 2, sp[1] + ss[1] / 2, "click-search-1");
   delay(0.25);
-  se.keyCode(53); // clear any IME composition or old search popup
+  safeKeyCode(se, p, 53, "esc-search"); // clear any IME composition or old search popup
   delay(0.2);
-  realClick(sp[0] + ss[0] / 2, sp[1] + ss[1] / 2);
+  safeClick(p, sp[0] + ss[0] / 2, sp[1] + ss[1] / 2, "click-search-2");
   delay(0.3);
-  if (!sb.focused()) {
-    return { ok: false, error: "Search box did not gain focus" };
-  }
 
-  se.keystroke("a", { using: "command down" });
-  delay(0.1);
-  app.setTheClipboardTo(expectedChatName);
-  delay(0.1);
-  se.keystroke("v", { using: "command down" });
+  safePasteText(app, se, p, sb, expectedChatName, "paste-chat-name");
   delay(1.0);
 
   // Safety check: ensure nothing leaked into chat input
@@ -133,7 +170,7 @@ function openChat(app, se, p, searchQuery, expectedChatName) {
   if (sval.indexOf(expectedChatName) === -1) {
     return { ok: false, error: "Search box did not receive query: " + sval };
   }
-  se.keyCode(36); // Return
+  safeKeyCode(se, p, 36, "open-chat-return"); // Return
   delay(0.9);
 
   ci = findEl(w, function (e) { return e.role() === "AXTextArea" && e.title() !== "Search"; }, 0);
@@ -149,7 +186,7 @@ function fetchGroupMembers(app, se, p, chatName, membersCfg, maxSteps) {
   var chBtn = findEl(w, function (e) { return e.role() === "AXButton" && e.title() === "Chat History"; }, 0);
   if (!chBtn) return { ok: false, error: "Chat History button not found" };
   var cp = chBtn.position(), cs = chBtn.size();
-  realClick(cp[0] + cs[0] / 2, cp[1] + cs[1] / 2);
+  safeClick(p, cp[0] + cs[0] / 2, cp[1] + cs[1] / 2, "open-chat-history");
   delay(1.0);
 
   var chWin = null;
@@ -174,7 +211,7 @@ function fetchGroupMembers(app, se, p, chatName, membersCfg, maxSteps) {
     }, 0);
     if (expBtn) {
       var ep = expBtn.position(), es = expBtn.size();
-      realClick(ep[0] + es[0] / 2, ep[1] + es[1] / 2);
+      safeClick(p, ep[0] + es[0] / 2, ep[1] + es[1] / 2, "expand-toolbar");
       delay(0.5);
     }
   }
@@ -187,14 +224,14 @@ function fetchGroupMembers(app, se, p, chatName, membersCfg, maxSteps) {
     var stopDates = cfg.stop_dates || [];
 
     var gPos = gm.position(), gSz = gm.size();
-    realClick(gPos[0] + gSz[0] / 2, gPos[1] + gSz[1] / 2);
+    safeClick(p, gPos[0] + gSz[0] / 2, gPos[1] + gSz[1] / 2, "click-group-members");
     delay(0.7);
     var popWin = p.windows()[0];
     var sb = findEl(popWin, function (e) {
       return e.role() === "AXTextArea" && e.title() === "Search" && e.size()[0] < 300;
     }, 0);
     if (!sb) {
-      realClick(gPos[0] + gSz[0] / 2, gPos[1] + gSz[1] / 2);
+      safeClick(p, gPos[0] + gSz[0] / 2, gPos[1] + gSz[1] / 2, "click-group-members-retry");
       delay(0.7);
       popWin = p.windows()[0];
       sb = findEl(popWin, function (e) {
@@ -207,26 +244,22 @@ function fetchGroupMembers(app, se, p, chatName, membersCfg, maxSteps) {
     }
 
     var sp = sb.position(), ss = sb.size();
-    realClick(sp[0] + ss[0] / 2, sp[1] + ss[1] / 2);
+    safeClick(p, sp[0] + ss[0] / 2, sp[1] + ss[1] / 2, "click-member-search");
     delay(0.2);
-    se.keystroke("a", { using: "command down" });
-    delay(0.1);
-    app.setTheClipboardTo(memberName);
-    delay(0.1);
-    se.keystroke("v", { using: "command down" });
+    safePasteText(app, se, p, sb, memberName, "paste-member-name");
     delay(0.6);
 
     var mi = findEl(popWin, function (e) {
       return e.role() === "AXStaticText" && (e.title() || "").indexOf(memberName) !== -1;
     }, 0);
     if (!mi) {
-      se.keyCode(53);
+      safeKeyCode(se, p, 53, "esc-member-not-found");
       delay(0.3);
       results[cfg.key] = { ok: false, error: "Member not found: " + memberName };
       continue;
     }
     var mp = mi.position(), ms = mi.size();
-    realClick(mp[0] + ms[0] / 2, mp[1] + ms[1] / 2);
+    safeClick(p, mp[0] + ms[0] / 2, mp[1] + ms[1] / 2, "select-member");
     delay(0.8);
 
     var list = findEl(chWin, function (e) { return e.role() === "AXList" && e.title() === "Chat History"; }, 0);
@@ -267,12 +300,12 @@ function fetchGroupMembers(app, se, p, chatName, membersCfg, maxSteps) {
       if (screenKey === prevScreen) {
         stale++;
         if (stale >= 6) break;
-        scrollAt(cx, cy, -1200);
+        safeScroll(p, cx, cy, -1200);
         delay(0.5);
       } else {
         stale = 0;
         prevScreen = screenKey;
-        scrollAt(cx, cy, -650);
+        safeScroll(p, cx, cy, -650);
         delay(0.3);
       }
     }
@@ -299,36 +332,55 @@ function run(argv) {
 
   var app = Application.currentApplication();
   app.includeStandardAdditions = true;
+  var origClipboard = null;
+  try { origClipboard = app.theClipboard(); } catch (e) {}
   var se = Application("System Events");
   Application("WeChat").activate();
   delay(0.4);
   var p = se.processes.byName("WeChat");
-  closeExtraWindows(se, p);
 
   var output = {};
-  for (var gIdx = 0; gIdx < job.chats.length; gIdx++) {
-    var chat = job.chats[gIdx];
-    var openRes = openChat(app, se, p, chat.search_query, chat.chat_name);
-    if (!openRes.ok) {
-      for (var m = 0; m < chat.scopes.length; m++) {
-        output[chat.scopes[m].key] = { ok: false, error: openRes.error };
-      }
-      continue;
-    }
-    if (chat.type === "dm") {
-      var dmRes = fetchDM(p);
-      output[chat.scopes[0].key] = dmRes;
-    } else {
-      var grpRes = fetchGroupMembers(app, se, p, chat.chat_name, chat.scopes, job.max_steps || 80);
-      if (!grpRes.ok) {
-        for (var m2 = 0; m2 < chat.scopes.length; m2++) {
-          output[chat.scopes[m2].key] = { ok: false, error: grpRes.error };
+  try {
+    closeExtraWindows(se, p);
+
+    for (var gIdx = 0; gIdx < job.chats.length; gIdx++) {
+      var chat = job.chats[gIdx];
+      var openRes = openChat(app, se, p, chat.search_query, chat.chat_name);
+      if (!openRes.ok) {
+        for (var m = 0; m < chat.scopes.length; m++) {
+          output[chat.scopes[m].key] = { ok: false, error: openRes.error };
         }
+        continue;
+      }
+      if (chat.type === "dm") {
+        var dmRes = fetchDM(p);
+        output[chat.scopes[0].key] = dmRes;
       } else {
-        for (var k in grpRes.results) {
-          output[k] = grpRes.results[k];
+        var grpRes = fetchGroupMembers(app, se, p, chat.chat_name, chat.scopes, job.max_steps || 80);
+        if (!grpRes.ok) {
+          for (var m2 = 0; m2 < chat.scopes.length; m2++) {
+            output[chat.scopes[m2].key] = { ok: false, error: grpRes.error };
+          }
+        } else {
+          for (var k in grpRes.results) {
+            output[k] = grpRes.results[k];
+          }
         }
       }
+    }
+  } catch (err) {
+    var msg = String(err && err.message ? err.message : err);
+    for (var g2 = 0; g2 < job.chats.length; g2++) {
+      var scs = job.chats[g2].scopes;
+      for (var s2 = 0; s2 < scs.length; s2++) {
+        if (!output[scs[s2].key]) {
+          output[scs[s2].key] = { ok: false, error: msg };
+        }
+      }
+    }
+  } finally {
+    if (origClipboard !== null) {
+      try { app.setTheClipboardTo(origClipboard); } catch (e) {}
     }
   }
 
