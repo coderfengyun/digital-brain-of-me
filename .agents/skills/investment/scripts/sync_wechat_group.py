@@ -94,7 +94,7 @@ function closeExtraWindows(se, p) {
   }
 }
 
-function openChat(se, p, searchQuery, expectedChatName) {
+function openChat(app, se, p, searchQuery, expectedChatName) {
   var w = p.windows.byName("Weixin");
   // Check if already open
   var curInput = findEl(w, function (e) { return e.role() === "AXTextArea" && e.title() !== "Search"; }, 0);
@@ -107,12 +107,20 @@ function openChat(se, p, searchQuery, expectedChatName) {
   var sp = sb.position(), ss = sb.size();
   realClick(sp[0] + ss[0] / 2, sp[1] + ss[1] / 2);
   delay(0.25);
+  se.keyCode(53); // clear any IME composition or old search popup
+  delay(0.2);
+  realClick(sp[0] + ss[0] / 2, sp[1] + ss[1] / 2);
+  delay(0.3);
+  if (!sb.focused()) {
+    return { ok: false, error: "Search box did not gain focus" };
+  }
+
   se.keystroke("a", { using: "command down" });
   delay(0.1);
-  se.keyCode(51); // Delete
-  delay(0.2);
-  se.keystroke(searchQuery);
-  delay(0.9);
+  app.setTheClipboardTo(expectedChatName);
+  delay(0.1);
+  se.keystroke("v", { using: "command down" });
+  delay(1.0);
 
   // Safety check: ensure nothing leaked into chat input
   var ci = findEl(w, function (e) { return e.role() === "AXTextArea" && e.title() !== "Search"; }, 0);
@@ -122,11 +130,11 @@ function openChat(se, p, searchQuery, expectedChatName) {
   }
 
   var sval = sb.value() || "";
-  if (sval.toLowerCase().indexOf(searchQuery.toLowerCase()) === -1) {
+  if (sval.indexOf(expectedChatName) === -1) {
     return { ok: false, error: "Search box did not receive query: " + sval };
   }
   se.keyCode(36); // Return
-  delay(0.8);
+  delay(0.9);
 
   ci = findEl(w, function (e) { return e.role() === "AXTextArea" && e.title() !== "Search"; }, 0);
   var opened = ci ? (ci.title() || "") : "";
@@ -300,7 +308,7 @@ function run(argv) {
   var output = {};
   for (var gIdx = 0; gIdx < job.chats.length; gIdx++) {
     var chat = job.chats[gIdx];
-    var openRes = openChat(se, p, chat.search_query, chat.chat_name);
+    var openRes = openChat(app, se, p, chat.search_query, chat.chat_name);
     if (!openRes.ok) {
       for (var m = 0; m < chat.scopes.length; m++) {
         output[chat.scopes[m].key] = { ok: false, error: openRes.error };
