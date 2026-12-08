@@ -2,6 +2,19 @@
 
 用于从微信群「Satoshi Coffeehouse」和「禁言🤐」中按发言人提取 Medi（群昵称 `Mercator Moderatus`）或莎姐的历史发言，并从各群上次记录的截止时间继续更新。用户要求“更新莎姐和 Medi 发言”时，默认同时检查这两个群，除非用户明确限定群聊。
 
+## 一键自动化抓取脚本（首选）
+
+已将完整的 macOS 辅助功能（Accessibility + CoreGraphics）只读抓取流程封装为单命令脚本：
+
+```bash
+python3 .agents/skills/investment/scripts/sync_wechat_group.py
+```
+
+- **自动核验全部 5 个范围**：`Satoshi Coffeehouse`（`中本莎`、`Mercator Moderatus`）、`禁言🤐`（`中本莎`、`Mercator Moderatus`）以及 `Medi 私聊`，并在 `/tmp/` 生成按日期与群名分节的 Markdown 草稿。
+- **断点状态文件**：[`investment/Medi_and_莎姐/.wechat_sync_state.json`](../../../../investment/Medi_and_莎姐/.wechat_sync_state.json)。确认草稿并入库后，可带 `--save-state` 参数推进断点（或手动更新该 JSON）。
+- **常用参数**：`--scope satoshi_sha,jinyan_sha`（仅查指定范围）、`--out <路径>`（自定义草稿路径）、`--max-steps 80`（最大滚动页数）。
+- **前置条件**：桌面版微信（Weixin）已登录运行，且调用终端 / Antigravity 已获得 macOS「辅助功能」权限。运行期间脚本严格只读，不发送任何微信消息。
+
 ## 核心原则
 
 聊天记录窗口顶部的普通搜索框搜索的是**消息正文**，不是发言人。直接搜索 `Mercator Moderatus` 只会找到正文中提到或 `@` 他的消息，不能代表这些消息由 Medi 发出。

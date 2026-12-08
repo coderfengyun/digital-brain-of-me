@@ -1,0 +1,50 @@
+{
+  "updated_at": "2026-12-08T21:05:00+08:00",
+  "scopes": {
+    "satoshi_sha": {
+      "type": "group",
+      "search_query": "Satoshi",
+      "chat_name": "Satoshi Coffeehouse",
+      "member": "中本莎",
+      "last_date": "2026-12-08",
+      "last_time": "14:55",
+      "last_text": "牛市赚不到钱就是这样的"
+    },
+    "satoshi_medi": {
+      "type": "group",
+      "search_query": "Satoshi",
+      "chat_name": "Satoshi Coffeehouse",
+      "member": "Mercator Moderatus",
+      "last_date": "2026-09-30",
+      "last_time": "22:18",
+      "last_text": "basically reverse the whole move"
+    },
+    "jinyan_sha": {
+      "type": "group",
+      "search_query": "jinyan",
+      "chat_name": "禁言🤐",
+      "member": "中本莎",
+      "last_date": "2026-12-03",
+      "last_time": "13:52",
+      "last_text": "回踩确认"
+    },
+    "jinyan_medi": {
+      "type": "group",
+      "search_query": "jinyan",
+      "chat_name": "禁言🤐",
+      "member": "Mercator Moderatus",
+      "last_date": "2026-09-05",
+      "last_time": "03:29",
+      "last_text": "79400, 80050, 82000(critical mass)"
+    },
+    "medi_dm": {
+      "type": "dm",
+      "search_query": "Medi",
+      "chat_name": "Mercator Moderatus",
+      "member": "Mercator Moderatus",
+      "last_date": "2026-10-02",
+      "last_time": "16:53",
+      "last_text": "that is how we can see if someone has successfully finished a accumulation or distribution"
+    }
+  }
+}
