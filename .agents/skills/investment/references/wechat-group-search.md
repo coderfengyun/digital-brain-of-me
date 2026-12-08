@@ -12,8 +12,8 @@ python3 .agents/skills/investment/scripts/sync_wechat_group.py
 
 - **自动核验全部 5 个范围**：`Satoshi Coffeehouse`（`中本莎`、`Mercator Moderatus`）、`禁言🤐`（`中本莎`、`Mercator Moderatus`）以及 `Medi 私聊`，并在 `/tmp/` 生成按日期与群名分节的 Markdown 草稿。
 - **断点状态文件**：[`investment/Medi_and_莎姐/.wechat_sync_state.json`](../../../../investment/Medi_and_莎姐/.wechat_sync_state.json)。确认草稿并入库后，可带 `--save-state` 参数推进断点（或手动更新该 JSON）。
-- **常用参数**：`--scope satoshi_sha,jinyan_sha`（仅查指定范围）、`--out <路径>`（自定义草稿路径）、`--max-steps 80`（最大滚动页数）。
-- **前置条件**：桌面版微信（Weixin）已登录运行，且调用终端 / Antigravity 已获得 macOS「辅助功能」权限。运行期间脚本严格只读，不发送任何微信消息。
+- **常用参数**：`--scope satoshi_sha,jinyan_sha`（仅查指定范围）、`--fetch-images`（遇到图片消息自动点开并用剪贴板无损保存为 PNG）、`--images-dir <目录>`（自定义图片保存目录）、`--out <路径>`（自定义草稿路径）、`--max-steps 80`（最大滚动页数）。
+- **前置条件**：桌面版微信（Weixin）已登录运行，且调用终端 / Antigravity 已获得 macOS「辅助功能」权限。运行期间脚本严格只读，不发送任何微信消息，并内置强焦点守卫（切走微信窗口即刻中止，不向其他窗口误输入）与剪贴板自动恢复。
 
 ## 核心原则
 

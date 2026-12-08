@@ -33,6 +33,7 @@ DEFAULT_STATE_FILE = REPO_ROOT / "investment" / "Medi_and_莎姐" / ".wechat_syn
 
 JXA_SCRIPT = r'''
 ObjC.import("CoreGraphics");
+ObjC.import("AppKit");
 ObjC.import("Foundation");
 
 function assertWeChatFrontmost(p, ctx) {
@@ -181,7 +182,55 @@ function openChat(app, se, p, searchQuery, expectedChatName) {
   return { ok: true, opened: opened };
 }
 
-function fetchGroupMembers(app, se, p, chatName, membersCfg, maxSteps) {
+function saveClipboardImageToPng(outPath) {
+  var pb = $.NSPasteboard.generalPasteboard;
+  var pngData = pb.dataForType($.NSPasteboardTypePNG);
+  if (pngData && !pngData.isNil()) {
+    return !!pngData.writeToFileAtomically(outPath, true);
+  }
+  var tiffData = pb.dataForType($.NSPasteboardTypeTIFF);
+  if (tiffData && !tiffData.isNil()) {
+    var rep = $.NSBitmapImageRep.imageRepWithData(tiffData);
+    if (rep && !rep.isNil()) {
+      var conv = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));
+      if (conv && !conv.isNil()) {
+        return !!conv.writeToFileAtomically(outPath, true);
+      }
+    }
+  }
+  return false;
+}
+
+function captureImageFromRow(se, p, list, rowIdx, lp, ls, outPath) {
+  var imgEl = list.uiElements[rowIdx];
+  var ip = imgEl.position(), isz = imgEl.size();
+  // Ensure click target is inside visible AXList bounds
+  var clickY = ip[1] + isz[1] / 2;
+  if (clickY < lp[1] + 15 || clickY > lp[1] + ls[1] - 15) {
+    return false;
+  }
+  var winsBefore = p.windows().length;
+  safeClick(p, ip[0] + 100, clickY, "open-image");
+  delay(0.85);
+  if (p.windows().length <= winsBefore) {
+    // Try slightly offset x in case thumbnail is further left/right
+    safeClick(p, ip[0] + 140, clickY, "open-image-retry");
+    delay(0.85);
+  }
+  if (p.windows().length <= winsBefore) {
+    return false;
+  }
+  var pb = $.NSPasteboard.generalPasteboard;
+  pb.clearContents;
+  safeKeystroke(se, p, "c", { using: "command down" }, "copy-image");
+  delay(0.45);
+  var ok = saveClipboardImageToPng(outPath);
+  safeKeyCode(se, p, 53, "close-image-viewer");
+  delay(0.35);
+  return ok;
+}
+
+function fetchGroupMembers(app, se, p, chatName, membersCfg, maxSteps, fetchImages, imagesDir) {
   var w = p.windows.byName("Weixin");
   var chBtn = findEl(w, function (e) { return e.role() === "AXButton" && e.title() === "Chat History"; }, 0);
   if (!chBtn) return { ok: false, error: "Chat History button not found" };
@@ -273,6 +322,7 @@ function fetchGroupMembers(app, se, p, chatName, membersCfg, maxSteps) {
 
     var seen = {};
     var collected = [];
+    var imgCounter = 0;
     var hit = false;
     var stale = 0;
     var prevScreen = "";
@@ -286,13 +336,21 @@ function fetchGroupMembers(app, se, p, chatName, membersCfg, maxSteps) {
         vis.push(t);
         if (!seen[t]) {
           seen[t] = true;
-          collected.push(t);
+          var entry = { title: t, image_path: null };
           for (var si = 0; si < stopTexts.length; si++) {
             if (stopTexts[si] && t.indexOf(stopTexts[si]) !== -1) hit = true;
           }
           for (var di = 0; di < stopDates.length; di++) {
             if (stopDates[di] && t.indexOf(stopDates[di]) !== -1) hit = true;
           }
+          if (!hit && fetchImages && imagesDir && t.indexOf("Image ") === 0) {
+            imgCounter++;
+            var imgPath = imagesDir + "/" + cfg.key + "_img_" + imgCounter + ".png";
+            if (captureImageFromRow(se, p, list, i, lp, ls, imgPath)) {
+              entry.image_path = imgPath;
+            }
+          }
+          collected.push(entry);
         }
       }
       if (hit) break;
@@ -356,7 +414,7 @@ function run(argv) {
         var dmRes = fetchDM(p);
         output[chat.scopes[0].key] = dmRes;
       } else {
-        var grpRes = fetchGroupMembers(app, se, p, chat.chat_name, chat.scopes, job.max_steps || 80);
+        var grpRes = fetchGroupMembers(app, se, p, chat.chat_name, chat.scopes, job.max_steps || 80, !!job.fetch_images, job.images_dir || "");
         if (!grpRes.ok) {
           for (var m2 = 0; m2 < chat.scopes.length; m2++) {
             output[chat.scopes[m2].key] = { ok: false, error: grpRes.error };
@@ -430,16 +488,22 @@ def resolve_date(label: str | None, today: dt.date) -> str:
     return "UNKNOWN"
 
 
-def parse_group_items(raw_items: list[str], scope_cfg: dict[str, Any], today: dt.date) -> list[dict[str, str]]:
-    parsed: list[dict[str, str]] = []
+def parse_group_items(raw_items: list[Any], scope_cfg: dict[str, Any], today: dt.date) -> list[dict[str, Any]]:
+    parsed: list[dict[str, Any]] = []
     for item in raw_items:
-        m = MSG_RE.match(item.strip())
+        if isinstance(item, dict):
+            title = item.get("title", "")
+            img_path = item.get("image_path")
+        else:
+            title = str(item)
+            img_path = None
+        m = MSG_RE.match(title.strip())
         if m:
             body, day_lbl, tm = m.group(1).strip(), m.group(2), m.group(3)
             date_str = resolve_date(day_lbl, today)
-            parsed.append({"date": date_str, "time": tm, "body": body})
+            parsed.append({"date": date_str, "time": tm, "body": body, "image_path": img_path})
         else:
-            parsed.append({"date": "UNKNOWN", "time": "00:00", "body": item.strip()})
+            parsed.append({"date": "UNKNOWN", "time": "00:00", "body": title.strip(), "image_path": img_path})
 
     last_date = scope_cfg.get("last_date", "")
     last_time = scope_cfg.get("last_time", "")
@@ -493,6 +557,8 @@ def main() -> int:
     )
     parser.add_argument("--max-steps", type=int, default=80, help="Max scroll steps per group member")
     parser.add_argument("--out", type=Path, default=None, help="Output Markdown draft path")
+    parser.add_argument("--fetch-images", action="store_true", help="Click Image rows and save lossless PNGs via clipboard")
+    parser.add_argument("--images-dir", type=Path, default=None, help="Directory to save fetched images")
     parser.add_argument("--save-state", action="store_true", help="Advance breakpoint state JSON to latest fetched message")
     args = parser.parse_args()
 
@@ -539,7 +605,18 @@ def main() -> int:
             }
         )
 
-    job = {"chats": chats_ordered, "max_steps": args.max_steps}
+    out_path = args.out or Path(tempfile.gettempdir()) / f"wechat_sync_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
+    images_dir: Path | None = None
+    if args.fetch_images:
+        images_dir = args.images_dir or (out_path.parent / f"{out_path.stem}_images")
+        images_dir.mkdir(parents=True, exist_ok=True)
+
+    job = {
+        "chats": chats_ordered,
+        "max_steps": args.max_steps,
+        "fetch_images": args.fetch_images,
+        "images_dir": str(images_dir) if images_dir else "",
+    }
 
     with tempfile.TemporaryDirectory() as td:
         jxa_path = Path(td) / "wechat_ax.js"
@@ -627,7 +704,15 @@ def main() -> int:
                 cur_date = msg["date"]
                 md_lines.extend(["", f"## {cur_date}｜{sc['chat_name']}｜{sc['member']}", ""])
             body = msg["body"]
-            if "\n" in body:
+            img_path = msg.get("image_path")
+            if img_path and Path(img_path).exists():
+                # Rename image to clean date-time name
+                ts_name = f"{msg['date'].replace('-', '')}-{msg['time'].replace(':', '')}-{Path(img_path).stem.split('_')[-1]}.png"
+                final_img = Path(img_path).with_name(ts_name)
+                if not final_img.exists():
+                    Path(img_path).rename(final_img)
+                md_lines.append(f"- **{msg['time']}** ![Image]({final_img})")
+            elif "\n" in body:
                 md_lines.append(f"- **{msg['time']}**")
                 md_lines.append("  ```text")
                 for b_line in body.splitlines():
@@ -636,7 +721,6 @@ def main() -> int:
             else:
                 md_lines.append(f"- **{msg['time']}** {body}")
 
-    out_path = args.out or Path(tempfile.gettempdir()) / f"wechat_sync_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
