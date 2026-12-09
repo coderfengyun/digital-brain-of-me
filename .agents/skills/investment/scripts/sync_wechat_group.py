@@ -393,9 +393,15 @@ function run(argv) {
   var origClipboard = null;
   try { origClipboard = app.theClipboard(); } catch (e) {}
   var se = Application("System Events");
-  Application("WeChat").activate();
+  // macOS localized/display name is WeChat, while the running process may be
+  // exposed to JXA as Weixin. Prefer the actual process name and fall back to
+  // the legacy name for older installations.
+  var wx;
+  try { wx = Application("Weixin"); wx.activate(); }
+  catch (e1) { Application("WeChat").activate(); }
   delay(0.4);
-  var p = se.processes.byName("WeChat");
+  var p = se.processes.byName("Weixin");
+  if (!p.exists()) p = se.processes.byName("WeChat");
 
   var output = {};
   try {
