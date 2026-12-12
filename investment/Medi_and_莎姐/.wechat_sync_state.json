@@ -1,14 +1,14 @@
 {
-  "updated_at": "2026-12-11T07:20:00+08:00",
+  "updated_at": "2026-12-12T08:25:00+08:00",
   "scopes": {
     "satoshi_sha": {
       "type": "group",
       "search_query": "Satoshi",
       "chat_name": "Satoshi Coffeehouse",
       "member": "中本莎",
-      "last_date": "2026-12-11",
+      "last_date": "2026-12-12",
       "last_time": "03:10",
-      "last_text": "感恩你这么多年一直陪伴"
+      "last_text": "熬鹰做短线，那就无所谓了，输输赢赢。"
     },
     "satoshi_medi": {
       "type": "group",
