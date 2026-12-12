@@ -220,6 +220,7 @@ uv add feedparser requests mlx-audio qwen3-asr-mlx soundfile
 - whisper-cpp 安装后的命令是 `whisper-cli`（不是 `whisper-cpp`）
 - 模型位置：统一查 `env/models.toml`
 - ffmpeg 会将音频预处理为 16kHz 单声道 WAV（whisper/qwen3 的输入要求）
+- `transcribe_podcast.py` 使用 Qwen3-ASR 时默认先用 `ffmpeg` 将 WAV 切成 **30 秒分段**（`--segment-seconds 30`，设为 `0` 可关闭），每段推理后自动清理 MLX Metal 缓存并休眠 `0.4` 秒（`--cooldown-seconds 0.4`），防止长音视频持续占满 GPU 导致 macOS 卡顿
 - 可通过 `--engine whisper` 强制使用 whisper 引擎
 - 说话人脚本以预加载 waveform 的方式调用 pyannote，避免依赖 torchcodec 的 ffmpeg 动态库兼容性
 - Apple Silicon 上 pyannote 优先使用 MPS；Qwen3-ASR MLX 使用 Metal。本机沙箱阻止 GPU 时，需要经用户授权在沙箱外离线运行

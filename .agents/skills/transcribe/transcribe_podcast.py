@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -126,24 +127,92 @@ def resolve_engine() -> str:
     return "whisper"
 
 
-def transcribe_audio_qwen3(audio_path: str, language: str | None = None) -> str | None:
-    """Transcribe audio using Qwen3-ASR via mlx_audio."""
+DEFAULT_SEGMENT_SECONDS = 30
+DEFAULT_COOLDOWN_SECONDS = 0.4
+
+
+def _clear_mlx_cache() -> None:
+    """Release MLX Metal cache between segments to avoid GPU memory buildup and UI lag."""
+    try:
+        import mlx.core as mx
+    except ImportError:
+        return
+    try:
+        if hasattr(mx, "clear_cache"):
+            mx.clear_cache()
+        elif hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
+            mx.metal.clear_cache()
+    except Exception:
+        pass
+
+
+def split_wav_segments(wav_path: str, segment_dir: str, segment_seconds: int = DEFAULT_SEGMENT_SECONDS) -> list[str]:
+    """Split a WAV file into fixed-length 16kHz mono segments with ffmpeg."""
+    if segment_seconds <= 0:
+        return [wav_path]
+
+    pattern = os.path.join(segment_dir, "seg_%03d.wav")
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-i", wav_path,
+        "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+        "-f", "segment", "-segment_time", str(segment_seconds),
+        "-y", pattern,
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        print(f"  Warning: ffmpeg segmentation failed, falling back to full audio: {result.stderr[:200]}")
+        return [wav_path]
+
+    segments = sorted(str(p) for p in Path(segment_dir).glob("seg_*.wav"))
+    return segments or [wav_path]
+
+
+def transcribe_audio_qwen3(
+    audio_path: str,
+    language: str | None = None,
+    segment_seconds: int = DEFAULT_SEGMENT_SECONDS,
+    cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
+) -> str | None:
+    """Transcribe audio using Qwen3-ASR in short segments with Metal cache clearing and cooldown."""
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     model_path = find_qwen3_model()
     if not model_path:
         return None
 
+    max_tokens = max(384, int(max(segment_seconds, 30) * 13))
+
     try:
         from qwen3_asr_mlx import Qwen3ASR
-        print(f"  Transcribing with Qwen3-ASR ({model_path})...")
+        print(f"  Transcribing with Qwen3-ASR ({model_path})...", flush=True)
         model = Qwen3ASR.from_pretrained(model_path)
-        result = model.transcribe(
-            audio_path,
-            language=language,
-            max_tokens=768,
-            chunk_duration=30.0,
-        )
-        return result.text.strip() if result.text else None
+        with tempfile.TemporaryDirectory() as seg_dir:
+            segments = split_wav_segments(audio_path, seg_dir, segment_seconds)
+            if len(segments) > 1:
+                print(
+                    f"  Segmented into {len(segments)} chunks ({segment_seconds}s each, "
+                    f"cooldown {cooldown_seconds}s)...",
+                    flush=True,
+                )
+            parts: list[str] = []
+            for idx, seg_path in enumerate(segments, 1):
+                t0 = time.time()
+                result = model.transcribe(
+                    seg_path,
+                    language=language,
+                    max_tokens=max_tokens,
+                    chunk_duration=float(segment_seconds if segment_seconds > 0 else 30),
+                )
+                text = (result.text or "").strip()
+                if text:
+                    parts.append(text)
+                if len(segments) > 1:
+                    dt = time.time() - t0
+                    print(f"    [{idx}/{len(segments)}] {Path(seg_path).name} ({dt:.1f}s)", flush=True)
+                _clear_mlx_cache()
+                if cooldown_seconds > 0 and idx < len(segments):
+                    time.sleep(cooldown_seconds)
+            return "\n\n".join(parts) if parts else None
     except ImportError:
         pass
     except Exception as exc:
@@ -157,10 +226,24 @@ def transcribe_audio_qwen3(audio_path: str, language: str | None = None) -> str 
         return None
 
     lang = language or "zh"
-    print(f"  Transcribing with Qwen3-ASR ({QWEN3_MODEL_NAME})...")
+    print(f"  Transcribing with Qwen3-ASR ({QWEN3_MODEL_NAME})...", flush=True)
     model = load_model(model_path)
-    result = model.generate(audio_path, language=lang)
-    return result.text.strip() if result.text else None
+    with tempfile.TemporaryDirectory() as seg_dir:
+        segments = split_wav_segments(audio_path, seg_dir, segment_seconds)
+        parts = []
+        for idx, seg_path in enumerate(segments, 1):
+            t0 = time.time()
+            result = model.generate(seg_path, language=lang)
+            text = (result.text or "").strip()
+            if text:
+                parts.append(text)
+            if len(segments) > 1:
+                dt = time.time() - t0
+                print(f"    [{idx}/{len(segments)}] {Path(seg_path).name} ({dt:.1f}s)", flush=True)
+            _clear_mlx_cache()
+            if cooldown_seconds > 0 and idx < len(segments):
+                time.sleep(cooldown_seconds)
+        return "\n\n".join(parts) if parts else None
 
 
 def sanitize_filename(name: str, max_len: int = 50) -> str:
@@ -210,10 +293,22 @@ def transcribe_audio_whisper(wav_path: str, model_name: str, language: str | Non
     return '\n\n'.join(lines) if lines else result.stdout.strip()
 
 
-def transcribe_audio(audio_path: str, engine: str, model_name: str, language: str | None = None) -> str | None:
+def transcribe_audio(
+    audio_path: str,
+    engine: str,
+    model_name: str,
+    language: str | None = None,
+    segment_seconds: int = DEFAULT_SEGMENT_SECONDS,
+    cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
+) -> str | None:
     """Transcribe audio with the selected engine (qwen3 or whisper)."""
     if engine == "qwen3":
-        result = transcribe_audio_qwen3(audio_path, language)
+        result = transcribe_audio_qwen3(
+            audio_path,
+            language,
+            segment_seconds=segment_seconds,
+            cooldown_seconds=cooldown_seconds,
+        )
         if result:
             return result
         print("  Qwen3-ASR failed, falling back to whisper...")
@@ -295,7 +390,9 @@ def append_jsonl(episode_data: dict):
 
 
 def transcribe_from_rss(rss_url: str, count: int, engine: str, model: str,
-                        language: str | None, output_dir: Path):
+                        language: str | None, output_dir: Path,
+                        segment_seconds: int = DEFAULT_SEGMENT_SECONDS,
+                        cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS):
     """Download and transcribe episodes from RSS feed."""
     try:
         import feedparser
@@ -368,7 +465,11 @@ def transcribe_from_rss(rss_url: str, count: int, engine: str, model: str,
                 print(f"  Error: ffmpeg conversion failed")
                 continue
 
-            transcript = transcribe_audio(wav_path, engine, model, language)
+            transcript = transcribe_audio(
+                wav_path, engine, model, language,
+                segment_seconds=segment_seconds,
+                cooldown_seconds=cooldown_seconds,
+            )
             if not transcript:
                 continue
 
@@ -397,7 +498,9 @@ def transcribe_from_rss(rss_url: str, count: int, engine: str, model: str,
 
 def transcribe_from_file(audio_path: str, title: str, show: str, engine: str, model: str,
                          language: str | None, url: str | None, tags: list[str],
-                         output_dir: Path):
+                         output_dir: Path,
+                         segment_seconds: int = DEFAULT_SEGMENT_SECONDS,
+                         cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS):
     """Transcribe a local audio file."""
     audio_path = Path(audio_path).resolve()
     if not audio_path.exists():
@@ -415,7 +518,11 @@ def transcribe_from_file(audio_path: str, title: str, show: str, engine: str, mo
             print("  Error: ffmpeg conversion failed")
             sys.exit(1)
 
-        transcript = transcribe_audio(wav_path, engine, model, language)
+        transcript = transcribe_audio(
+            wav_path, engine, model, language,
+            segment_seconds=segment_seconds,
+            cooldown_seconds=cooldown_seconds,
+        )
         if not transcript:
             sys.exit(1)
 
@@ -466,6 +573,10 @@ def main():
     parser.add_argument('--model', default='base', choices=['tiny', 'base', 'small', 'medium', 'large'],
                         help='Whisper model size, only used when engine=whisper (default: base)')
     parser.add_argument('--language', '-l', help='Language code (e.g., en, zh, ja). Auto-detect if not specified.')
+    parser.add_argument('--segment-seconds', type=int, default=DEFAULT_SEGMENT_SECONDS,
+                        help=f'Split WAV into N-second chunks for Qwen3-ASR to avoid UI lag (default: {DEFAULT_SEGMENT_SECONDS}; 0 to disable)')
+    parser.add_argument('--cooldown-seconds', type=float, default=DEFAULT_COOLDOWN_SECONDS,
+                        help=f'Pause seconds between Qwen3-ASR chunks after clearing Metal cache (default: {DEFAULT_COOLDOWN_SECONDS})')
 
     args = parser.parse_args()
 
@@ -490,10 +601,18 @@ def main():
     tags = [t.strip() for t in args.tags.split(',') if t.strip()] if args.tags else []
 
     if args.rss:
-        transcribe_from_rss(args.rss, args.count, engine, args.model, args.language, output_dir)
+        transcribe_from_rss(
+            args.rss, args.count, engine, args.model, args.language, output_dir,
+            segment_seconds=args.segment_seconds,
+            cooldown_seconds=args.cooldown_seconds,
+        )
     else:
-        transcribe_from_file(args.audio, args.title, args.show, engine, args.model,
-                             args.language, args.url, tags, output_dir)
+        transcribe_from_file(
+            args.audio, args.title, args.show, engine, args.model,
+            args.language, args.url, tags, output_dir,
+            segment_seconds=args.segment_seconds,
+            cooldown_seconds=args.cooldown_seconds,
+        )
 
 
 if __name__ == '__main__':
