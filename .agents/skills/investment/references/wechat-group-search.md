@@ -4,16 +4,16 @@
 
 ## 一键自动化抓取脚本（首选）
 
-已将完整的 macOS 辅助功能（Accessibility + CoreGraphics）只读抓取流程封装为单命令脚本：
+针对 Mac 微信 4.1.x 隐藏主窗口无障碍树且开启系统防截屏（`NSWindowSharingNone`）的限制，提供**纯视觉自动采集脚本（首选，零依赖微信无障碍树）**：
 
 ```bash
-python3 .agents/skills/investment/scripts/sync_wechat_group.py
+python3 .agents/skills/investment/scripts/sync_wechat_visual.py --scope satoshi_sha,satoshi_medi,jinyan_sha,jinyan_medi --pages 4
 ```
 
-- **自动核验全部 5 个范围**：`Satoshi Coffeehouse`（`中本莎`、`Mercator Moderatus`）、`禁言🤐`（`中本莎`、`Mercator Moderatus`）以及 `Medi 私聊`，并在 `/tmp/` 生成按日期与群名分节的 Markdown 草稿。
-- **断点状态文件**：[`investment/Medi_and_莎姐/.wechat_sync_state.json`](../../../../investment/Medi_and_莎姐/.wechat_sync_state.json)。确认草稿并入库后，可带 `--save-state` 参数推进断点（或手动更新该 JSON）。
-- **常用参数**：`--scope satoshi_sha,jinyan_sha`（仅查指定范围）、`--fetch-images`（遇到图片消息自动点开并用剪贴板无损保存为 PNG）、`--images-dir <目录>`（自定义图片保存目录）、`--out <路径>`（自定义草稿路径）、`--max-steps 80`（最大滚动页数）。
-- **前置条件**：桌面版微信（Weixin）已登录运行，且调用终端 / Antigravity 已获得 macOS「辅助功能」权限。运行期间脚本严格只读，不发送任何微信消息，并内置强焦点守卫（切走微信窗口即刻中止，不向其他窗口误输入）与剪贴板自动恢复。
+- **原理**：自动激活微信 → `⌘+F` 打开目标群 → 点开独立「聊天记录」窗口并校验窗口标题 → 展开工具栏选「群成员」→ 筛选发言人 → 调用**微信自带截图（`⌃⌘A`）+ 拖选 + 回车入剪贴板**无损存 PNG → 向下翻页循环采集，随后由 Agent 直接多模态读图提取文字与图表。
+- **内置保护**：强焦点守卫（切走微信立刻中止，不向其他窗口误输入）、剪贴板自动恢复、末尾重复页自动去重、全程只读不发消息。
+- **备用（无障碍文本模式）**：若某次微信无障碍树处于唤醒状态，亦可使用 `.agents/skills/investment/scripts/sync_wechat_group.py --fetch-images`。
+- **断点状态文件**：[`investment/Medi_and_莎姐/.wechat_sync_state.json`](../../../../investment/Medi_and_莎姐/.wechat_sync_state.json)。入库完成后更新其中对应范围的 `last_date`、`last_time` 与 `last_text`。
 
 ## 核心原则
 
