@@ -166,7 +166,7 @@ function openChatAndHistory(app, se, p, expectedChatName) {
   // Account for non-fullscreen titlebar offset if window Y > 0
   var iconY = wp[1] === 0 ? 26 : (wp[1] + 31);
   safeClick(p, wp[0] + ws[0] - 127, iconY, "click-chat-history");
-  delay(1.0);
+  delay(1.4);
 
   // Find Chat history window and verify its title matches expectedChatName
   var chWin = null;
@@ -190,7 +190,7 @@ function openChatAndHistory(app, se, p, expectedChatName) {
   return { ok: true, chWin: chWin, chTitle: chTitle };
 }
 
-function captureMemberPages(app, se, p, chWin, memberName, outDir, prefix, pages) {
+function captureMemberPages(app, se, p, chWin, memberName, outDir, prefix, pages, scrollPx, skipPages) {
   var cp = chWin.position(), cs = chWin.size();
   var x = cp[0], y = cp[1], w = cs[0], h = cs[1];
 
@@ -216,9 +216,17 @@ function captureMemberPages(app, se, p, chWin, memberName, outDir, prefix, pages
   safeClick(p, x + w - 130, y + 215, "select-member-row");
   delay(0.85);
 
+  var skip = skipPages || 0;
+  for (var sp = 0; sp < skip; sp++) {
+    safeScroll(p, x + 120, y + h - 100, -Math.abs(scrollPx || 380));
+    delay(0.18);
+  }
+  if (skip > 0) delay(0.6);
+
   var savedFiles = [];
   for (var pg = 1; pg <= pages; pg++) {
-    var fname = outDir + "/" + prefix + "_p" + (pg < 10 ? "0" + pg : "" + pg) + ".png";
+    var pgNum = skip + pg;
+    var fname = outDir + "/" + prefix + "_p" + (pgNum < 10 ? "0" + pgNum : "" + pgNum) + ".png";
     // Capture message list region (below filter bar: y + 140 to y + h - 4)
     var ok = captureRectWithWeChat(se, p, x + 2, y + 140, x + w - 2, y + h - 4, fname);
     if (ok) {
@@ -227,7 +235,7 @@ function captureMemberPages(app, se, p, chWin, memberName, outDir, prefix, pages
     if (pg < pages) {
       // Wait for WeChat "Added to clipboard" toast to disappear and scroll near left edge
       delay(1.8);
-      safeScroll(p, x + 120, y + h - 100, -520);
+      safeScroll(p, x + 120, y + h - 100, -Math.abs(scrollPx || 380));
       delay(0.5);
     }
   }
@@ -265,7 +273,7 @@ function run(argv) {
       }
       for (var m = 0; m < chat.scopes.length; m++) {
         var sc = chat.scopes[m];
-        var res = captureMemberPages(app, se, p, opened.chWin, sc.member, job.out_dir, sc.key, job.pages || 3);
+        var res = captureMemberPages(app, se, p, opened.chWin, sc.member, job.out_dir, sc.key, job.pages || 3, job.scroll_px || 380, job.skip_pages || 0);
         res.chat_title = opened.chTitle;
         output[sc.key] = res;
       }
@@ -319,6 +327,8 @@ def main() -> int:
         help="Comma-separated group scopes (satoshi_sha,satoshi_medi,jinyan_sha,jinyan_medi)",
     )
     parser.add_argument("--pages", type=int, default=3, help="Number of scrolled pages to capture per member")
+    parser.add_argument("--skip-pages", type=int, default=0, help="Number of pages to scroll past before capturing")
+    parser.add_argument("--scroll", type=int, default=380, help="Scroll step in pixels per page (default 380 for overlap)")
     parser.add_argument("--out-dir", type=Path, default=None, help="Directory to save captured PNGs")
     args = parser.parse_args()
 
@@ -348,7 +358,7 @@ def main() -> int:
     )
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    job = {"chats": chats_ordered, "pages": args.pages, "out_dir": str(out_dir)}
+    job = {"chats": chats_ordered, "pages": args.pages, "skip_pages": args.skip_pages, "scroll_px": args.scroll, "out_dir": str(out_dir)}
 
     with tempfile.TemporaryDirectory() as td:
         jxa_path = Path(td) / "wechat_visual.js"
